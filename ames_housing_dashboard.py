@@ -1384,7 +1384,6 @@ def _(alt, model_summary):
             title="Reducing Predictors vs AIC"
         )
     )
-    return (aic_chart,)
 
 
 @app.cell
@@ -1405,7 +1404,6 @@ def _(alt, important_effects):
             title="Largest Effects on House Price"
         )
     )
-    return (effect_chart,)
 
 
 @app.cell
@@ -1810,17 +1808,14 @@ def _(
 
 @app.cell
 def _(
-    aic_chart,
     alt,
     characteristic_names,
-    effect_chart,
     effect_steps,
     effect_table,
     house_clean,
     miss_groups,
     miss_table,
     mo,
-    model_summary,
     nominal_predictors,
     np,
     pd,
@@ -2045,7 +2040,82 @@ def _(
             ),
         ])
 
-        # ---- 5 · method and data, with the team's first draft
+        # ---- 5 · method and data, with checks of the final model
+        # only the columns the charts need, rounded: keeps the page small
+        check = (
+            misses.assign(z=misses["deviance"] / np.sqrt(model.scale))
+            .sort_values("z")[["id", "Neighborhood", "price", "estimate", "z"]]
+            .round({"estimate": 0, "z": 2})
+        )
+        check["normal"] = stats.norm.ppf((np.arange(len(check)) + 0.5) / len(check)).round(3)
+        counts, edges = np.histogram(check["z"], bins=40)
+        bins = pd.DataFrame({"start": edges[:-1].round(2), "end": edges[1:].round(2), "houses": counts})
+        dollars = alt.Axis(format="$,.0s", values=[50_000, 100_000, 200_000, 400_000, 800_000])
+        log_scale = alt.Scale(type="log", domain=[30_000, max(800_000, 1.1 * misses[["price", "estimate"]].max().max())])
+        check_tooltip = [
+            alt.Tooltip("id:Q", title="ID"),
+            alt.Tooltip("Neighborhood:N"),
+            alt.Tooltip("price:Q", title="Sold for", format="$,.0f"),
+            alt.Tooltip("estimate:Q", title="Model estimate", format="$,.0f"),
+            alt.Tooltip("z:Q", title="Error (scaled)", format="+.2f"),
+        ]
+        histogram = (
+            alt.Chart(bins)
+            .mark_rect(color=purple, stroke="white", strokeWidth=0.5)
+            .encode(
+                x=alt.X("start:Q", title="Error (scaled deviance residual)"),
+                x2="end:Q",
+                y=alt.Y("houses:Q", title="Houses"),
+                y2=alt.datum(0),
+                tooltip=[alt.Tooltip("start:Q", title="From"), alt.Tooltip("end:Q", title="To"), alt.Tooltip("houses:Q", title="Houses")],
+            )
+            + alt.Chart(pd.DataFrame({"zero": [0]})).mark_rule(color=orange).encode(x="zero:Q")
+        ).properties(title=alt.Title("Distribution of the errors", subtitle="Centered on 0 and symmetric = good"), width=360, height=220)
+        line = pd.DataFrame({"a": [check["normal"].min(), check["normal"].max()]})
+        qq = (
+            alt.Chart(check)
+            .mark_circle(color=purple, size=14, opacity=0.6)
+            .encode(x=alt.X("normal:Q", title="Expected for a normal distribution"), y=alt.Y("z:Q", title="Error (scaled)"), tooltip=check_tooltip)
+            + alt.Chart(line).mark_line(color=orange).encode(x="a:Q", y="a:Q")
+        ).properties(title=alt.Title("Q-Q plot", subtitle="On the orange line = normal shape"), width=360, height=220)
+        against_estimate = (
+            alt.Chart(check)
+            .mark_circle(color=purple, size=14, opacity=0.5)
+            .encode(
+                x=alt.X("estimate:Q", title="Model estimate ($)", scale=log_scale, axis=dollars),
+                y=alt.Y("z:Q", title="Error (scaled)"),
+                tooltip=check_tooltip,
+            )
+            + alt.Chart(check).transform_loess("estimate", "z").mark_line(color=orange, strokeWidth=2).encode(x="estimate:Q", y="z:Q")
+            + alt.Chart(pd.DataFrame({"zero": [0]})).mark_rule(color="gray", strokeDash=[4, 4]).encode(y="zero:Q")
+        ).properties(title=alt.Title("Errors against the estimate", subtitle="Orange: trend · even band around 0 = good"), width=360, height=220)
+        diagonal = pd.DataFrame({"a": [check[["price", "estimate"]].min().min(), check[["price", "estimate"]].max().max()]})
+        against_price = (
+            alt.Chart(check)
+            .mark_circle(color=purple, size=14, opacity=0.5)
+            .encode(
+                x=alt.X("estimate:Q", title="Model estimate ($)", scale=log_scale, axis=dollars),
+                y=alt.Y("price:Q", title="Sale price ($)", scale=log_scale, axis=dollars),
+                tooltip=check_tooltip,
+            )
+            + alt.Chart(diagonal).mark_line(color=orange).encode(x="a:Q", y="a:Q")
+        ).properties(title=alt.Title("Estimate against sale price", subtitle="On the orange line = exact estimate"), width=360, height=220)
+
+        # numbers for the text
+        within = (check["z"].abs() <= 2).mean() * 100
+        far_low, far_high = (check["z"] < -3).sum(), (check["z"] > 3).sum()
+        fifths = check.groupby(pd.qcut(check["estimate"], 5, labels=False))["z"]
+        spread, trend = fifths.std(), fifths.mean()
+        tail = (
+            "mostly houses that sold far below the estimate (left tail in the histogram and the Q-Q plot)"
+            if far_low > far_high
+            else "mostly houses that sold far above the estimate (right tail in the histogram and the Q-Q plot)"
+        )
+        level = (
+            "The trend against the estimate stays near 0, so there is no systematic over- or underestimate by price level."
+            if trend.abs().max() < 0.2
+            else "The trend against the estimate moves away from 0, so some price levels are over- or underestimated systematically."
+        )
         method_view = mo.vstack([
             md(
                 f"""
@@ -2056,15 +2126,14 @@ def _(
                 - **Reduction:** backward elimination per characteristic: a text characteristic counts once, with all its dummies (no neighborhood is merged with the reference). Largest p-value first (joint Wald test). AIC and error at every step; the error on unseen houses comes from one random 80/20 split.
                 - A sale price is not an assessed value, and 2006–2010 includes the housing crisis.
 
-                **First draft of the team** (all houses, reduction of the number columns only):
+                **Checks of the final model.** Error = deviance residual divided by the model's spread, roughly the relative error in standard units; negative = the estimate is higher than the price.
+
+                - **{within:.0f}%** of the houses lie within ±2. **{far_low}** houses lie below −3 and **{far_high}** above +3: the large misses are {tail}.
+                - {level} The spread is largest for the cheapest fifth of the houses ({spread.iloc[0]:.1f} against {spread.iloc[1:4].mean():.1f} in the middle).
                 """
             ),
-            model_summary,
-            mo.hstack(
-                [aic_chart.configure_mark(color=purple), effect_chart.configure_mark(color=purple)],
-                justify="start",
-                gap=2,
-            ),
+            mo.hstack([histogram, qq], justify="start", gap=2),
+            mo.hstack([against_estimate, against_price], justify="start", gap=2),
         ])
 
         # ---- verdict
