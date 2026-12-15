@@ -1458,9 +1458,10 @@ def _():
 @app.cell
 def _():
     ## Partially written by AI
+    import gc
     from scipy import stats
 
-    return (stats,)
+    return gc, stats
 
 
 @app.cell
@@ -1575,7 +1576,7 @@ def _(
 
 
 @app.cell
-def _(X_start, characteristic_of, np, pd, sm, stats, train_test_split, y):
+def _(X_start, characteristic_of, gc, np, pd, sm, stats, train_test_split, y):
     ## Partially written by AI
     def reduce_characteristics(keep, stop=8):
         """Backward elimination per characteristic on the houses in `keep`."""
@@ -1632,6 +1633,9 @@ def _(X_start, characteristic_of, np, pd, sm, stats, train_test_split, y):
             removed = max(pvalues, key=pvalues.get)
             steps.append({**step, "removed": removed, "p_value": pvalues[removed]})
             characteristics.remove(removed)
+
+            # free the old fits right away: in the browser memory is limited
+            gc.collect()
 
         steps = pd.DataFrame(steps)
         # final model again with column names; order of importance: last standing first
@@ -2091,19 +2095,24 @@ def _(
 
 
 @app.cell
+def _(mo):
+    ## Partially written by AI
+    # shown first, before the models are fitted
+    mo.md("""
+    # Group 06 · Ames house prices: how few characteristics do we need?
+    **Team:** Anusha Ponna, Rajan Vamja, Niels
+
+    For the City Assessor's Office of Ames, Iowa: a Gamma model estimates the sale price of a house, cut down to the characteristics that matter.
+    Two versions of the same dashboard: **A** leaves out the 4 houses larger than 4,000 sq ft, **B** uses all houses.
+    *The models are fitted in your browser when the page opens; the dashboards appear below after a few minutes.*
+    """)
+
+
+@app.cell
 def _(controls_a, controls_b, dashboard, mo):
     ## Partially written by AI
     # the outputs of the cells above are commented out, so only the dashboard is shown
     mo.vstack([
-        mo.md(
-            """
-            # Group 06 · Ames house prices: how few characteristics do we need?
-            **Team:** Anusha Ponna, Rajan Vamja, Niels
-
-            For the City Assessor's Office of Ames, Iowa: a Gamma model estimates the sale price of a house, cut down to the characteristics that matter.
-            Two versions of the same dashboard: **A** leaves out the 4 houses larger than 4,000 sq ft, **B** uses all houses.
-            """
-        ),
         dashboard("A", controls_a),
         mo.md("---"),
         dashboard("B", controls_b),
